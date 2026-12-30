@@ -947,7 +947,7 @@ const SV = {
    · 한 칸이 5px 보다 크면 선으로, 작으면 미리 구워 둔 그림(한 칸 2~3px)으로
    · 지나온 칸은 옅게, 지금 이어진 선은 진하게
    ════════════════════════════════════════════════════════════ */
-const V = { cv: null, cx: null, w: 0, h: 0, dpr: 1, x: 0, y: 0, z: 24, fl: 0, dirty: true, rq: null, ras: null, hint: null, sol: null, pulse: 0, miniT: 0 };
+const V = { cv: null, cx: null, w: 0, h: 0, dpr: 1, x: 0, y: 0, z: 24, fl: 0, dirty: true, rq: null, ras: null, hint: null, sol: null, pulse: 0, miniT: 0, fz: 1.5 };
 const KEYC = ['#e03131', '#1971c2', '#2f9e44', '#e8590c', '#9c36b5', '#0c8599', '#c2255c'];
 const PENC = ['#e03131', '#1c7ed6', '#2b8a3e'];
 const darkQ = window.matchMedia('(prefers-color-scheme:dark)');
@@ -1015,7 +1015,21 @@ class Raster {
   flush(list) {
     const m = this.g.m; let a = 1e9, b = 1e9, c2 = -1, d = -1;
     for (const c of list) { if (m.fOf(c) !== this.fl) continue; this.cell(c); const x = m.xOf(c), y = m.yOf(c); if (x < a) a = x; if (y < b) b = y; if (x > c2) c2 = x; if (y > d) d = y; }
-    if (c2 >= 0) this.cx.putImageData(this.img, 0, 0, a * this.s, b * this.s, (c2 - a + 1) * this.s + 1, (d - b + 1) * this.s + 1);
+    if (c2 < 0) return; this.cx.putImageData(this.img, 0, 0, a * this.s, b * this.s, (c2 - a + 1) * this.s + 1, (d - b + 1) * this.s + 1);
+    if (this.fr) { for (const c of list) if (m.fOf(c) === this.fl) this.dot(c); this.fr.cx.putImageData(this.fr.img, 0, 0, a, b, c2 - a + 1, d - b + 1); }
+  }
+  /* 아주 멀리서 볼 때 — 한 칸 1화소. 칸마다 벽과 바닥을 섞은 색 하나로 둔다. 벽 줄을 그대로 줄이면
+     벽 간격과 화면 점 간격이 어긋나 천 같은 물결무늬가 생기고, 브라우저의 고품질 축소는 기기에 따라 듣지 않는다 */
+  dot(c) {
+    const g = this.g, m = g.m, s = this.s, o = m.open[c], k = this.c, i = m.yOf(c) * m.W + m.xOf(c); if (g.seen && !g.seen[c]) { this.fr.u[i] = k.fog; return; }
+    /* 지나온 칸은 벽 비율을 달리해 안 간 곳과 뚜렷이 갈리게(밝은 화면은 더 밝게, 어두운 화면도 더 밝게) */
+    const t = Math.min(1, (1 + (o & 1 ? 0 : s - 1) + (o & 2 ? 0 : s - 1)) / (s * s) * (!g.vis[c] ? 1 : (k.trail >>> 8 & 255) > (k.wall >>> 8 & 255) ? .4 : 1.5)), a = g.vis[c] ? k.trail : k.paper, w = k.wall, mix = q => Math.round((a >>> q & 255) * (1 - t) + (w >>> q & 255) * t) << q;
+    this.fr.u[i] = (0xff000000 | mix(16) | mix(8) | mix(0)) >>> 0;
+  }
+  far() {
+    if (this.fr) return this.fr; const m = this.g.m, cv = document.createElement('canvas'); cv.width = m.W; cv.height = m.H;
+    const img = new ImageData(m.W, m.H); this.fr = { cv, cx: cv.getContext('2d'), img, u: new Uint32Array(img.data.buffer), w: m.W, h: m.H, s: 1 };
+    for (let c = this.fl * m.A, e = c + m.A; c < e; c++) this.dot(c); this.fr.cx.putImageData(img, 0, 0); return this.fr;
   }
 }
 function rasNow() {
@@ -1042,7 +1056,7 @@ function draw(now) {
   const y0 = clamp(Math.floor(V.y - V.h / 2 / z), 0, H - 1), y1 = clamp(Math.floor(V.y + V.h / 2 / z), 0, H - 1);
   cx.lineCap = 'round'; cx.lineJoin = 'round';
   if (z < 5) {
-    const r = rasNow(), k = z / r.s; cx.imageSmoothingEnabled = true;
+    const ras = rasNow(), r = z * V.dpr < V.fz ? ras.far() : ras, k = z / r.s; cx.imageSmoothingEnabled = true;
     cx.drawImage(r.cv, sx(0), sy(0), r.w * k, r.h * k);
     cx.beginPath(); traceRoute(cx, g, fl, sx, sy); cx.strokeStyle = TH.path; cx.lineWidth = Math.max(1.6, z * .7); cx.stroke();
   } else {
